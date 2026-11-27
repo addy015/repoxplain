@@ -1,118 +1,257 @@
-import { useState } from "react";
-import axios from "axios";
+import { useMemo, useRef, useState } from "react";
+import { GitBranch, Loader2, Search, X, ExternalLink, AlertTriangle } from "lucide-react";
 import TreeNode from "./components/TreeNode";
-import { GitBranch, Search, Loader2 } from "lucide-react";
+import ExplanationView from "./components/ExplanationView";
+import { fetchFileExplanation, fetchRepoTree } from "./utils/api";
+import { filterTree } from "./utils/treeFilter";
 
 const App = () => {
   const [repoUrl, setRepoUrl] = useState("");
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [repoData, setRepoData] = useState(null);
+  const [treeLoading, setTreeLoading] = useState(false);
+  const [treeError, setTreeError] = useState("");
+  const [fileQuery, setFileQuery] = useState("");
+
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [explanation, setExplanation] = useState(null);
+  const [explainLoading, setExplainLoading] = useState(false);
+  const [explainError, setExplainError] = useState("");
+
+  // Tracks latest requested file so stale async responses do not overwrite newer selections
+  const activeExplainRef = useRef(0);
 
   const handleAnalyze = async (e) => {
     e.preventDefault();
-    if (!repoUrl) return;
-    
-    setLoading(true);
-    setError("");
-    setData(null);
+    if (!repoUrl.trim()) return;
+
+    setTreeLoading(true);
+    setTreeError("");
+    setRepoData(null);
+    setFileQuery("");
+    setSelectedFile(null);
+    setExplanation(null);
+    setExplainError("");
+    activeExplainRef.current += 1;
 
     try {
-      const baseUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
-      const response = await axios.post(`${baseUrl}/api/analyze`, { repoUrl });
-      setData(response.data);
+      const data = await fetchRepoTree(repoUrl);
+      setRepoData(data);
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to analyze repository. Please try again.");
+      setTreeError(err.message);
     } finally {
-      setLoading(false);
+      setTreeLoading(false);
     }
   };
 
+  const loadExplanation = async (fileMeta, currentRepo = repoData) => {
+    if (!currentRepo || !fileMeta) return;
+
+    const requestId = ++activeExplainRef.current;
+    setSelectedFile(fileMeta);
+    setExplanation(null);
+    setExplainError("");
+    setExplainLoading(true);
+
+    try {
+      const result = await fetchFileExplanation({
+        owner: currentRepo.owner,
+        repo: currentRepo.repo,
+        branch: currentRepo.branch,
+        filePath: fileMeta.filePath,
+      });
+
+      if (activeExplainRef.current !== requestId) return;
+      setExplanation(result);
+    } catch (err) {
+      if (activeExplainRef.current !== requestId) return;
+      setExplainError(err.message);
+    } finally {
+      if (activeExplainRef.current === requestId) {
+        setExplainLoading(false);
+      }
+    }
+  };
+
+  const handleSelectFile = (fileMeta) => {
+    if (selectedFile?.filePath === fileMeta.filePath && (explanation || explainLoading)) {
+      return;
+    }
+    loadExplanation(fileMeta);
+  };
+
+  const filteredStructure = useMemo(() => {
+    if (!repoData?.structure) return [];
+    return filterTree(repoData.structure, fileQuery);
+  }, [repoData, fileQuery]);
+
   return (
-    <div className="min-h-screen bg-[#191818] text-[#f9f2f2] px-4 py-12 md:py-20 relative overflow-hidden">
-      {/* Background Glow */}
-      <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-blue-500/20 rounded-full blur-[120px] pointer-events-none" />
-      <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-emerald-500/10 rounded-full blur-[120px] pointer-events-none" />
-
-      <div className="max-w-4xl mx-auto flex flex-col items-center relative z-10">
-        
-        {/* Header section */}
-        <div className="flex flex-col items-center justify-center text-center mb-10">
-          <div className="inline-flex items-center gap-3 mb-4 bg-white/5 border border-white/10 px-4 py-2 rounded-full shadow-lg">
-            <GitBranch size={20} className="text-gray-300" />
-            <span className="text-sm font-semibold tracking-wider uppercase text-gray-300">Repository Analyzer</span>
+    <div className="min-h-screen bg-[#0a0a0a] text-[#ededed]">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-10">
+        {/* Minimal Header + URL Bar */}
+        <header className="mb-6">
+          <div className="flex items-baseline justify-between gap-4 mb-4">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-white">
+                RepoXplain
+              </h1>
+              <p className="text-xs sm:text-sm text-neutral-400 mt-0.5">
+                Browse any public GitHub file tree and get plain-English file explanations.
+              </p>
+            </div>
           </div>
-          <h1 className="text-5xl md:text-6xl font-extrabold mb-6 text-transparent bg-clip-text bg-linear-to-r from-blue-400 via-emerald-400 to-green-400 drop-shadow-sm">
-            RepoXplain
-          </h1>
-          <p className="text-lg md:text-xl text-gray-400 max-w-2xl leading-relaxed">
-            Instantly decode, understand, and explore any GitHub repository's structure with just a link.
-          </p>
-        </div>
 
-        {/* Input Form */}
-        <form onSubmit={handleAnalyze} className="w-full max-w-2xl mb-12">
-          <div className="flex flex-col sm:flex-row gap-4">
-            
-            {/* Input Box */}
-            <div className="relative group flex-1">
-              <div className="absolute -inset-0.5 bg-linear-to-r from-blue-500 to-emerald-500 rounded-xl blur opacity-25 group-hover:opacity-50 transition duration-500" />
-              <div className="relative flex items-center bg-[#1e1e1e] border border-white/10 rounded-xl overflow-hidden focus-within:border-emerald-500/50 focus-within:ring-1 focus-within:ring-emerald-500/50 transition-all shadow-xl h-full">
-                <div className="pl-4 text-gray-400 hidden sm:block">
-                  <Search size={22} />
-                </div>
-                <input
-                  type="text"
-                  placeholder="https://github.com/username/repository"
-                  value={repoUrl}
-                  onChange={(e) => setRepoUrl(e.target.value)}
-                  className="w-full bg-transparent p-4 sm:pl-3 outline-none text-gray-200 placeholder:text-gray-500 text-lg"
-                />
-              </div>
+          <form onSubmit={handleAnalyze} className="flex flex-col sm:flex-row gap-2.5">
+            <div className="flex-1 flex items-center bg-[#111111] border border-white/12 rounded-lg focus-within:border-emerald-500/60 transition-colors">
+              <Search size={16} className="ml-3.5 text-neutral-500 shrink-0" />
+              <input
+                type="text"
+                inputMode="url"
+                placeholder="https://github.com/owner/repo"
+                value={repoUrl}
+                onChange={(e) => setRepoUrl(e.target.value)}
+                aria-label="GitHub repository URL"
+                className="w-full bg-transparent px-3 py-2.5 text-sm font-mono text-neutral-100 placeholder:text-neutral-600 outline-none"
+              />
+              {repoUrl && (
+                <button
+                  type="button"
+                  onClick={() => setRepoUrl("")}
+                  aria-label="Clear URL"
+                  className="p-2 mr-1 text-neutral-500 hover:text-neutral-200 cursor-pointer"
+                >
+                  <X size={14} />
+                </button>
+              )}
             </div>
 
-            {/* Submit Button */}
             <button
               type="submit"
-              disabled={loading || !repoUrl}
-              className="w-full sm:w-auto bg-emerald-500 hover:bg-emerald-400 disabled:bg-gray-700 disabled:text-gray-400 text-white font-semibold flex items-center justify-center px-8 py-4 rounded-xl transition-colors shadow-lg cursor-pointer"
+              disabled={treeLoading || !repoUrl.trim()}
+              className="px-5 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:bg-neutral-800 disabled:text-neutral-500 text-neutral-950 font-medium text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:cursor-not-allowed shrink-0"
             >
-              {loading ? <Loader2 className="animate-spin" size={20} /> : "Analyze"}
+              {treeLoading ? (
+                <>
+                  <Loader2 size={15} className="animate-spin" />
+                  <span>Loading...</span>
+                </>
+              ) : (
+                <span>Load Tree</span>
+              )}
             </button>
-            
-          </div>
-        </form>
+          </form>
+        </header>
 
-        {/* Error message */}
-        {error && (
-          <div className="w-full max-w-3xl bg-red-500/10 border border-red-500/20 text-red-300 p-4 rounded-xl mb-8 text-center font-medium">
-            {error}
+        {/* Repo Error */}
+        {treeError && (
+          <div className="mb-6 px-4 py-3 rounded-lg border border-red-500/25 bg-red-950/20 text-red-300 text-sm">
+            {treeError}
           </div>
         )}
 
-        {/* Content Area */}
-        {data && data.structure && (
-          <div className="w-full max-w-4xl bg-[#1e1e1e]/60 backdrop-blur-xl border border-white/5 rounded-2xl shadow-2xl p-6 md:p-8 animate-in fade-in duration-500">
-            <div className="flex items-center justify-between mb-6 pb-4 border-b border-white/10">
-              <div className="flex items-center gap-3">
-                <div className="bg-emerald-500/20 p-2 rounded-lg">
-                  <GitBranch size={22} className="text-emerald-400" />
-                </div>
-                <h2 className="text-xl font-bold text-gray-100">
-                  Repository Structure
-                </h2>
+        {/* Workspace */}
+        {repoData && (
+          <main>
+            {/* Repo metadata strip */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-white/10">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="font-mono text-sm font-medium text-white truncate">
+                  {repoData.owner}/{repoData.repo}
+                </span>
+                {repoData.branch && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/5 border border-white/10 font-mono text-[11px] text-neutral-300">
+                    <GitBranch size={11} className="text-neutral-400" />
+                    {repoData.branch}
+                  </span>
+                )}
+                {repoData.truncated && (
+                  <span className="inline-flex items-center gap-1 text-[11px] text-amber-400/90">
+                    <AlertTriangle size={12} />
+                    Partial tree (GitHub limit)
+                  </span>
+                )}
               </div>
-            </div>
-            
-            <div className="bg-[#121212] rounded-xl p-6 border border-white/5 overflow-x-auto shadow-inner">
-              <div className="flex flex-col gap-1 min-w-[300px]">
-                {data.structure.map((node, index) => (
-                  <TreeNode key={index} node={node} parentPath="" owner={data.owner} repo={data.repo} />
-                ))}
 
-              </div>
+              <a
+                href={`https://github.com/${repoData.owner}/${repoData.repo}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs text-neutral-400 hover:text-white transition-colors"
+              >
+                <span>Open on GitHub</span>
+                <ExternalLink size={12} />
+              </a>
             </div>
-          </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] gap-5 items-start">
+              {/* Left Pane: File Tree */}
+              <section className="border border-white/10 rounded-lg bg-[#111111] overflow-hidden">
+                <div className="p-2.5 border-b border-white/10 flex items-center gap-2 bg-[#141414]">
+                  <Search size={14} className="ml-1.5 text-neutral-500 shrink-0" />
+                  <input
+                    type="text"
+                    value={fileQuery}
+                    onChange={(e) => setFileQuery(e.target.value)}
+                    placeholder="Filter files..."
+                    aria-label="Filter files in tree"
+                    className="w-full bg-transparent text-xs font-mono text-neutral-200 placeholder:text-neutral-600 outline-none py-1"
+                  />
+                  {fileQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setFileQuery("")}
+                      aria-label="Clear filter"
+                      className="p-1 text-neutral-500 hover:text-neutral-200 cursor-pointer"
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+
+                <div className="p-2 max-h-[72vh] overflow-y-auto">
+                  {filteredStructure.length === 0 ? (
+                    <p className="text-xs text-neutral-500 py-8 text-center">
+                      {fileQuery ? "No matching files." : "Repository tree is empty."}
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-0.5">
+                      {filteredStructure.map((node) => (
+                        <TreeNode
+                          key={node.name}
+                          node={node}
+                          parentPath=""
+                          forceExpand={Boolean(fileQuery.trim())}
+                          owner={repoData.owner}
+                          repo={repoData.repo}
+                          branch={repoData.branch}
+                          selectedFile={selectedFile}
+                          explanation={explanation}
+                          explainLoading={explainLoading}
+                          explainError={explainError}
+                          onSelectFile={handleSelectFile}
+                          onRetryExplain={() => loadExplanation(selectedFile)}
+                          onClearSelection={() => setSelectedFile(null)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* Right Pane (Desktop): Sticky Explanation */}
+              <aside className="hidden lg:block sticky top-6">
+                <ExplanationView
+                  owner={repoData.owner}
+                  repo={repoData.repo}
+                  branch={repoData.branch}
+                  selectedFile={selectedFile}
+                  explanation={explanation}
+                  loading={explainLoading}
+                  error={explainError}
+                  onRetry={() => loadExplanation(selectedFile)}
+                />
+              </aside>
+            </div>
+          </main>
         )}
       </div>
     </div>

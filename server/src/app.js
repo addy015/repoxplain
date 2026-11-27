@@ -1,47 +1,37 @@
-/**
- * Ye file hamari Express application ka core setup hai.
- * Yahan par hum middlewares (jaise CORS, JSON parser) configure karte hain 
- * aur sabhi base routes ko app ke sath register karte hain.
- * Ise alag rakha gaya hai taaki testing aur routing aasan ho sake.
- */
-
 import express from "express";
 import cors from "cors";
-import analyzeRoutes from "./routes/analyze.routes.js"
+import analyzeRoutes from "./routes/analyze.routes.js";
 
 const app = express();
 
-// MIDDLEWARES SETUP
-// CORS policy enable kar rahe hain taaki frontend se cross-origin requests aa sakein
-app.use(cors({
-  origin: (origin, callback) => {
-    // Allow requests with no origin (e.g. mobile apps, Postman, curl)
-    if (!origin) return callback(null, true);
-    // Allow localhost (dev) and any vercel.app subdomain (production)
-    if (origin.includes("localhost") || origin.includes("vercel.app")) {
-      return callback(null, true);
-    }
-    callback(new Error("Not allowed by CORS"));
-  },
-}));
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      if (origin.includes("localhost") || origin.includes("127.0.0.1") || origin.endsWith(".vercel.app")) {
+        return callback(null, true);
+      }
+      if (process.env.CLIENT_ORIGIN && origin === process.env.CLIENT_ORIGIN) {
+        return callback(null, true);
+      }
+      return callback(new Error("Not allowed by CORS"));
+    },
+  })
+);
 
-// Incoming JSON payload ko parse karne ke liye middleware
-// Iske bina req.body undefined aayega
-app.use(express.json());
+app.use(express.json({ limit: "64kb" }));
 
-// ==========================================
-// ROUTES REGISTRATION
-// ==========================================
-/**
- * '/api' prefix ke sath analyzeRoutes register kar rahe hain.
- * Iska matlab analyze.routes.js ke saare endpoints '/api' se start honge.
- * Example: POST /api/analyze
- */
-
-// Health check endpoint — monitoring services (like UptimeRobot) ping this to keep server awake
-app.get("/", (req, res) => res.status(200).json({ status: "ok" }));
-
+app.get("/", (_req, res) => res.status(200).json({ status: "ok" }));
 app.use("/api", analyzeRoutes);
 
-// App instance ko export kar rahe hain taaki server.js isko use kar sake
+app.use((_req, res) => {
+  res.status(404).json({ message: "Route not found." });
+});
+
+app.use((err, _req, res, _next) => {
+  const status = err.status || 500;
+  const message = err.message || "Internal server error.";
+  res.status(status).json({ message });
+});
+
 export default app;
